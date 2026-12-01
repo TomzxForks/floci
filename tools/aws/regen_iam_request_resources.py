@@ -349,6 +349,7 @@ from pathlib import Path
 
 import fetch_apigateway_arn_formats
 import fetch_athena_glue_ddl_permissions
+import fetch_backup_arn_formats
 import fetch_codeartifact_permissions
 import fetch_dms_arn_formats
 import fetch_dynamodb_permissions
@@ -626,18 +627,22 @@ PERMISSION_FETCHERS = {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# ARN_FORMAT_SOURCES: the namespaces whose Service Reference formats end in a wildcard where the resource goes, and the
-# vendored pages that say what goes there.
+# ARN_FORMAT_SOURCES: the namespaces whose Service Reference formats have a wildcard where the resource or the account
+# goes, and the vendored pages that say what goes there.
 #
-# Granted for DMS alone. Its User Guide gives the syntax of a DMS ARN ("An ARN for an AWS DMS resource uses the
-# following syntax: arn:aws:dms:region:account number:resourcetype:resourcename"; "resourcename is the resource name
+# Granted for DMS and AWS Backup. DMS's User Guide gives the syntax of a DMS ARN ("An ARN for an AWS DMS resource uses
+# the following syntax: arn:aws:dms:region:account number:resourcetype:resourcename"; "resourcename is the resource name
 # assigned to the AWS DMS resource"), where the Service Reference ends each DMS format in a wildcard
 # (`arn:${Partition}:dms:${Region}:${Account}:endpoint:*`), which no ARN a request names matches as written.
 # tools/aws/fetch_dms_arn_formats.py vendors the page, pairs its syntax with each such format by its resource type and
-# writes the format with the page's placeholder where the wildcard was; `arn_formats` takes those formats as they
-# stand, each checked to differ from the Service Reference's only there. Nothing about a format is stated here.
+# writes the format with the page's placeholder where the wildcard was; `arn_formats` takes those formats as they stand,
+# each checked to differ from the Service Reference's only there. AWS Backup's Developer Guide gives each kind of
+# recovery point's ARN with the account, or nothing, where the Service Reference's recovery point format has a wildcard
+# (`arn:${Partition}:${Vendor}:${Region}:*:${ResourceType}:${RecoveryPointId}`); tools/aws/fetch_backup_arn_formats.py
+# vendors that table and writes the format with the account variable there. Nothing about a format is stated here.
 # ---------------------------------------------------------------------------------------------------------------------
 ARN_FORMAT_SOURCES: dict[str, Path] = {
+    "backup": REPO_ROOT / "tools/aws/sources/backup-arn-formats.json",
     "dms": REPO_ROOT / "tools/aws/sources/dms-arn-formats.json",
 }
 # A source may also record what AWS answers each of the namespace's creates with (`creates`), from AWS's recorded
@@ -645,6 +650,7 @@ ARN_FORMAT_SOURCES: dict[str, Path] = {
 # member gives, which `with_recorded_mints` leaves open, as the rule for a variable a create's response answers does.
 # The script that writes each namespace's ARN format source, whose pages `verify_sources` reads it against.
 ARN_FORMAT_FETCHERS = {
+    "backup": fetch_backup_arn_formats,
     "dms": fetch_dms_arn_formats,
 }
 
@@ -967,7 +973,7 @@ def _shape_name(kind: str) -> str:
 def arn_formats(documents: list[dict], namespaces: set[str]) -> dict[str, dict[str, str]]:
     """Each resource type of the namespaces given, as its first ARN format, its account `${Account}` where the
     reference names it `${AccountId}` (DataSync's, IAM Identity Center's applications), and, in a namespace granted
-    an ARN format source (`ARN_FORMAT_SOURCES`), the vendored format of a type whose format ends in a wildcard."""
+    an ARN format source (`ARN_FORMAT_SOURCES`), the vendored format of a type whose format has a wildcard."""
     formats = {}
     for document in documents:
         if document["Name"] in namespaces:
@@ -983,15 +989,16 @@ def arn_formats(documents: list[dict], namespaces: set[str]) -> dict[str, dict[s
 
 def with_vendored_formats(namespace: str, formats: dict[str, str], source: dict) -> dict[str, str]:
     """`formats` with each vendored format of the namespace's ARN format source (its `arnFormats`) in place of the
-    Service Reference's: one that is not the reference's with a variable where the reference ends in a wildcard is
-    refused, the source being one the reference no longer agrees with."""
+    Service Reference's: one that is not the reference's with a variable for each of its wildcards, and nothing else
+    changed, is refused, the source being one the reference no longer agrees with."""
     vendored = source.get("arnFormats", {})
     for kind, written in sorted(vendored.items()):
         listed = formats.get(kind, "")
-        if not listed.endswith("*") or VARIABLE_RE.fullmatch(written[len(listed) - 1:]) is None \
-                or written[:len(listed) - 1] != listed[:-1]:
+        each = re.compile("".join(r"\$\{\w+}" if part == "*" else re.escape(part)
+                                  for part in re.split(r"(\*)", listed)))
+        if "*" not in listed or each.fullmatch(written) is None:
             raise ValueError(f"{ARN_FORMAT_SOURCES[namespace].name} gives {namespace}'s {kind} the format {written}, "
-                             f"not the Service Reference's {listed or 'none'} with a variable for its wildcard: run "
+                             f"not the Service Reference's {listed or 'none'} with a variable for each wildcard: run "
                              f"{source['_source']['fetcher']}")
     return {kind: vendored.get(kind, written) for kind, written in formats.items()}
 

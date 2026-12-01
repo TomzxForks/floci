@@ -4364,6 +4364,32 @@ def test_a_vendored_arn_format_replaces_the_reference_wildcard_alone(tmp_path, m
             r.arn_formats([document], {"dms"})
 
 
+def test_a_vendored_arn_format_replaces_an_account_wildcard(tmp_path, monkeypatch):
+    """A vendored ARN format takes the place of the Service Reference's where the reference has a wildcard in the
+    account's place, AWS Backup's recovery point, the vendored one having a variable there; one with more changed, or
+    for a format with no wildcard, is refused."""
+    source = tmp_path / "backup-arn-formats.json"
+    monkeypatch.setitem(r.ARN_FORMAT_SOURCES, "backup", source)
+    document = {"Name": "backup", "Resources": [
+        {"Name": "recoveryPoint",
+         "ARNFormats": ["arn:${Partition}:${Vendor}:${Region}:*:${ResourceType}:${RecoveryPointId}"]},
+        {"Name": "backupPlan", "ARNFormats": ["arn:${Partition}:backup:${Region}:${Account}:backup-plan:${Id}"]}]}
+    vendored = {"_source": {"fetcher": "tools/aws/fetch_backup_arn_formats.py"}, "arnFormats": {
+        "recoveryPoint": "arn:${Partition}:${Vendor}:${Region}:${Account}:${ResourceType}:${RecoveryPointId}"}}
+    source.write_text(json.dumps(vendored), encoding="utf-8")
+    assert r.arn_formats([document], {"backup"})["backup"] == {
+        "backupPlan": "arn:${Partition}:backup:${Region}:${Account}:backup-plan:${Id}",
+        "recoveryPoint": "arn:${Partition}:${Vendor}:${Region}:${Account}:${ResourceType}:${RecoveryPointId}"}
+    for kind, written in (
+            ("recoveryPoint", "arn:${Partition}:backup:${Region}:${Account}:${ResourceType}:${RecoveryPointId}"),
+            ("recoveryPoint", "arn:${Partition}:${Vendor}:${Region}:1${Account}:${ResourceType}:${RecoveryPointId}"),
+            ("backupPlan", "arn:${Partition}:backup:${Region}:${Account}:backup-plan:${Id}")):
+        vendored["arnFormats"] = {kind: written}
+        source.write_text(json.dumps(vendored), encoding="utf-8")
+        with pytest.raises(ValueError, match="fetch_backup_arn_formats"):
+            r.arn_formats([document], {"backup"})
+
+
 def test_a_create_aws_answers_with_a_minted_arn_leaves_what_it_makes_open(tmp_path, monkeypatch):
     """A create the namespace's ARN format source records AWS answering with an ARN no member of its request gives
     leaves the type it makes open, whatever member a rule filled it from; one recorded as named by a member, or a type

@@ -1966,6 +1966,23 @@ class ResourceArnBuilderTest {
                 builder.buildResources("ram", "ram:UpdatePermission", ctx, "us-east-1", ACCOUNT, "aws"));
     }
 
+    // ── AWS Backup ──────────────────────────────────────────────────────────────
+
+    /**
+     * An AWS Backup request naming a recovery point by its ARN in its path is checked on that ARN, the account in the
+     * place the AWS Backup Developer Guide gives it, whether the ARN is sent encoded, as an SDK sends it, or not.
+     */
+    @Test
+    void backupChecksARecoveryPointOnTheArnItsRequestNames() {
+        String arn = "arn:aws:backup:us-east-1:000000000000:recovery-point:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+        when(ctx.getMethod()).thenReturn("GET");
+        for (String sent : List.of(arn, URLEncoder.encode(arn, StandardCharsets.UTF_8))) {
+            request("/backup-vaults/vault-1/recovery-points/" + sent);
+            assertEquals(List.of(arn),
+                    builder.buildResources("backup", "backup:DescribeRecoveryPoint", ctx, "us-east-1", ACCOUNT, "aws"));
+        }
+    }
+
     // ── AWS DMS ─────────────────────────────────────────────────────────────────
 
     /**
